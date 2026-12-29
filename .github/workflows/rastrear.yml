@@ -29,10 +29,10 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python monitor_chollos.py
 
-      - name: Guardar historial actualizado
+      - name: Guardar historial y caché
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add ofertas_enviadas.json
-          git commit -m "Actualizar historial de ofertas" || exit 0
+          git add ofertas_enviadas.json cache_titulos_bgg.json
+          git commit -m "Actualizar historial y caché de títulos" || exit 0
           git push
