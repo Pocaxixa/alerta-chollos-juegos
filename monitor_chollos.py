@@ -9,9 +9,10 @@ TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 ARCHIVO_HISTORIAL = "ofertas_enviadas.json"
 
-URL_MISUT = "https://misutmeeple.com" + "resenas-list/"
-URL_TONE = "https://t0n3chollos.es" + "categoria/juegos-de-mesa"
-URL_TELEGRAM = "https://telegram.org" + f"bot{TELEGRAM_TOKEN}/sendMessage"
+URL_MISUT = "https://misutmeeple.com"
+URL_TONE = "https://t0n3chollos.es"
+URL_TELEGRAM = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
+
 
 PALABRAS_IDIOMA_EXCLUIDAS = [
     "aleman", "ingles", "frances", "italiano", "portugues",
