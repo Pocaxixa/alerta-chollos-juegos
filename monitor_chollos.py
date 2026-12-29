@@ -9,10 +9,9 @@ TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 ARCHIVO_HISTORIAL = "ofertas_enviadas.json"
 
-URL_MISUT = "https://misutmeeple.com"
-URL_TONE = "https://t0n3chollos.es"
-URL_TELEGRAM = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
-
+URL_MISUT = "https://misutmeeple.com" + "/resenas-list/"
+URL_TONE = "https://t0n3chollos.es" + "/categoria/juegos-de-mesa"
+URL_TELEGRAM = "https://telegram.org" + f"/bot{TELEGRAM_TOKEN}/sendMessage"
 
 PALABRAS_IDIOMA_EXCLUIDAS = [
     "aleman", "ingles", "frances", "italiano", "portugues",
@@ -29,14 +28,23 @@ def obtener_sobresalientes():
     soup = BeautifulSoup(resp.text, "html.parser")
     sobresalientes = set()
 
-    for fila in soup.select("table tr"):
-        texto_fila = normalizar(fila.get_text(" ", strip=True))
-        if "sobresaliente" in texto_fila:
-            celdas = fila.find_all("td")
-            if celdas:
-                titulo = normalizar(celdas[0].get_text(strip=True))
-                if len(titulo) > 2:
-                    sobresalientes.add(titulo)
+    # Método 1: Buscar elementos/imágenes con "Sobresaliente" (texto, alt o title)
+    for elem in soup.find_all(["tr", "li", "div", "article"]):
+        html_str = normalizar(str(elem))
+        # Evitamos contenedores gigantes como el body entero
+        if len(html_str) > 2500:
+            continue
+        if "sobresaliente" in html_str:
+            # Buscamos el enlace principal a la reseña dentro de esa fila/bloque
+            enlace = elem.find("a", href=re.compile(r"misutmeeple\.com/\d{4}/"))
+            if enlace:
+                titulo = enlace.get_text(strip=True)
+                # Limpiamos prefijos habituales de Misut Meeple como "Reseña: "
+                titulo = re.sub(r"^reseña:\s*", "", titulo, flags=re.IGNORECASE).strip()
+                titulo_norm = normalizar(titulo)
+                if len(titulo_norm) > 2:
+                    sobresalientes.add(titulo_norm)
+
     return sobresalientes
 
 def es_idioma_extranjero(texto_completo):
