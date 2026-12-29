@@ -27,6 +27,7 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BGG_TOKEN: ${{ secrets.BGG_TOKEN }}
         run: python monitor_chollos.py
 
       - name: Guardar historial y caché
