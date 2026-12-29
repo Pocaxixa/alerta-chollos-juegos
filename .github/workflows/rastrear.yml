@@ -2,23 +2,23 @@ name: Rastrear Chollos Juegos de Mesa
 
 on:
   schedule:
-    - cron: '0 * * * *' # Se ejecuta cada hora en punto
-  workflow_dispatch:    # Permite lanzarlo manualmente para probarlo
+    - cron: '0 * * * *'
+  workflow_dispatch:
 
 permissions:
-  contents: write       # Necesario para guardar el historial ofertas_enviadas.json
+  contents: write
 
 jobs:
   ejecutar-rastreo:
     runs-on: ubuntu-latest
     steps:
       - name: Descargar repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configurar Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Instalar dependencias
         run: pip install -r requirements.txt
