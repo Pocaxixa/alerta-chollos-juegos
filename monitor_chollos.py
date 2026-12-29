@@ -9,6 +9,10 @@ TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 ARCHIVO_HISTORIAL = "ofertas_enviadas.json"
 
+URL_MISUT = "https://misutmeeple.com" + "resenas-list/"
+URL_TONE = "https://t0n3chollos.es" + "categoria/juegos-de-mesa"
+URL_TELEGRAM = "https://telegram.org" + f"bot{TELEGRAM_TOKEN}/sendMessage"
+
 PALABRAS_IDIOMA_EXCLUIDAS = [
     "aleman", "ingles", "frances", "italiano", "portugues",
     "german", "english", "french", "italian", "edicion en", "version en"
@@ -18,10 +22,12 @@ def normalizar(texto):
     return unidecode(texto).lower().strip()
 
 def obtener_sobresalientes():
-    url = "https://misutmeeple.com"
-    resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    resp = requests.get(URL_MISUT, headers=headers, timeout=20)
+    print("Estado Misut Meeple:", resp.status_code)
     soup = BeautifulSoup(resp.text, "html.parser")
     sobresalientes = set()
+
     for fila in soup.select("table tr"):
         texto_fila = normalizar(fila.get_text(" ", strip=True))
         if "sobresaliente" in texto_fila:
@@ -37,13 +43,16 @@ def es_idioma_extranjero(texto_completo):
     return any(palabra in texto_norm for palabra in PALABRAS_IDIOMA_EXCLUIDAS)
 
 def revisar_ofertas(sobresalientes, enviados):
-    url = "https://t0n3chollos.es"
-    resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    resp = requests.get(URL_TONE, headers=headers, timeout=20)
+    print("Estado t0n3 Chollos:", resp.status_code)
     soup = BeautifulSoup(resp.text, "html.parser")
     nuevas_alertas = []
 
-    # Buscamos todos los enlaces directos a ofertas o juegos en la página
-    for enlace_tag in soup.find_all("a", href=re.compile(r"/(oferta|juego)/")):
+    enlaces = soup.find_all("a", href=re.compile(r"/(oferta|juego)/"))
+    print("Enlaces de ofertas detectados en página:", len(enlaces))
+
+    for enlace_tag in enlaces:
         link = enlace_tag["href"]
         if not link.startswith("http"):
             link = "https://t0n3chollos.es" + link
@@ -55,7 +64,6 @@ def revisar_ofertas(sobresalientes, enviados):
         if not titulo_raw or titulo_raw.lower() in ["ver ficha", "abrir oferta", "ir"]:
             continue
 
-        # Subimos al contenedor padre de la tarjeta para revisar el idioma
         contenedor = enlace_tag.find_parent(["article", "div", "li"])
         texto_contenedor = contenedor.get_text(" ", strip=True) if contenedor else titulo_raw
 
@@ -63,11 +71,9 @@ def revisar_ofertas(sobresalientes, enviados):
             continue
 
         titulo_norm = normalizar(titulo_raw)
-        # Limpiamos estrellas y puntuaciones tipo "★ 7,52" que van pegadas al título
         titulo_limpio = re.sub(r"★.*$", "", titulo_norm).strip()
 
         for juego in sobresalientes:
-            # Coincidencia exacta o como palabra completa al inicio del título
             if juego == titulo_limpio or titulo_limpio.startswith(juego + " ") or titulo_limpio.startswith(juego + ":"):
                 nuevas_alertas.append((titulo_raw, link))
                 enviados.add(link)
@@ -76,8 +82,7 @@ def revisar_ofertas(sobresalientes, enviados):
     return nuevas_alertas
 
 def enviar_telegram(mensaje):
-    url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
-    resp = requests.post(url, data={"chat_id": TELEGRAM_CHAT_ID, "text": mensaje})
+    resp = requests.post(URL_TELEGRAM, data={"chat_id": TELEGRAM_CHAT_ID, "text": mensaje})
     print("Respuesta Telegram:", resp.status_code, resp.text)
 
 def main():
