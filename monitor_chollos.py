@@ -11,6 +11,8 @@ TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 ARCHIVO_HISTORIAL = "ofertas_enviadas.json"
 ARCHIVO_CACHE = "cache_titulos_bgg.json"
+BGG_TOKEN = os.environ["BGG_TOKEN"]
+URL_BGG_GEEKLIST = "https://boardgamegeek.com" + "/xmlapi/geeklist/387123"
 
 URL_MISUT = "https://misutmeeple.com" + "/resenas-list/"
 URL_BGG_GEEKLIST = "https://boardgamegeek.com" + "/xmlapi/geeklist/387123"
@@ -50,7 +52,11 @@ def obtener_sobresalientes_misut():
     return sobresalientes
 
 def obtener_top_solo_bgg():
-    resp = requests.get(URL_BGG_GEEKLIST, headers=HEADERS, timeout=25)
+    headers_bgg = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        "Authorization": f"Bearer {BGG_TOKEN}"
+    }
+    resp = requests.get(URL_BGG_GEEKLIST, headers=headers_bgg, timeout=25)
     print("Estado BGG Geeklist:", resp.status_code)
     top_solo = {}
 
@@ -67,7 +73,6 @@ def obtener_top_solo_bgg():
         if not nombre_juego:
             continue
 
-        # Si el título del item incluye el número (ej. "14. Spirit Island"), lo extraemos
         match_num = re.match(r"^#?(\d+)[\.\-\)\:]\s*(.+)$", nombre_juego.strip())
         if match_num:
             puesto = int(match_num.group(1))
