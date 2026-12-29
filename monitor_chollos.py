@@ -11,7 +11,7 @@ ARCHIVO_HISTORIAL = "ofertas_enviadas.json"
 
 URL_MISUT = "https://misutmeeple.com" + "/resenas-list/"
 URL_TONE = "https://t0n3chollos.es" + "/categoria/juegos-de-mesa"
-URL_TELEGRAM = "https://telegram.org" + f"/bot{TELEGRAM_TOKEN}/sendMessage"
+URL_TELEGRAM = "https://api." + f"telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
 
 PALABRAS_IDIOMA_EXCLUIDAS = [
     "aleman", "ingles", "frances", "italiano", "portugues",
