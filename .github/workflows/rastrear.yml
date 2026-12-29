@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: rastrear-pruebas
+  cancel-in-progress: false
+
 jobs:
   ejecutar-rastreo:
     runs-on: ubuntu-latest
@@ -36,4 +40,5 @@ jobs:
           git config --local user.name "GitHub Action"
           git add ofertas_enviadas.json cache_titulos_bgg.json
           git commit -m "Actualizar historial y caché de títulos" || exit 0
-          git push
+          git pull --rebase origin pruebas
+          git push origin HEAD:pruebas

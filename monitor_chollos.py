@@ -7,16 +7,21 @@ import requests
 from bs4 import BeautifulSoup
 from unidecode import unidecode
 
-TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
-TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+def obtener_variable_obligatoria(nombre):
+    valor = os.environ.get(nombre)
+    if not valor:
+        raise RuntimeError(f"Falta la variable de entorno obligatoria: {nombre}")
+    return valor
+
+TELEGRAM_TOKEN = obtener_variable_obligatoria("TELEGRAM_TOKEN")
+TELEGRAM_CHAT_ID = obtener_variable_obligatoria("TELEGRAM_CHAT_ID")
 ARCHIVO_HISTORIAL = "ofertas_enviadas.json"
 ARCHIVO_CACHE = "cache_titulos_bgg.json"
-BGG_TOKEN = os.environ["BGG_TOKEN"]
-URL_BGG_GEEKLIST = "https://boardgamegeek.com" + "/xmlapi/geeklist/387123"
+BGG_TOKEN = obtener_variable_obligatoria("BGG_TOKEN")
+URL_BGG_GEEKLIST = "https://boardgamegeek.com/xmlapi/geeklist/387123"
 
-URL_MISUT = "https://misutmeeple.com" + "/resenas-list/"
-URL_BGG_GEEKLIST = "https://boardgamegeek.com" + "/xmlapi/geeklist/387123"
-URL_TONE = "https://t0n3chollos.es" + "/categoria/juegos-de-mesa"
+URL_MISUT = "https://misutmeeple.com/resenas-list/"
+URL_TONE = "https://t0n3chollos.es/categoria/juegos-de-mesa"
 URL_TELEGRAM = "https://api." + f"telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -30,62 +35,70 @@ PALABRAS_IDIOMA_EXCLUIDAS = [
 def normalizar(texto):
     return unidecode(texto).lower().strip()
 
+def obtener_respuesta(url, **kwargs):
+    resp = requests.get(url, **kwargs)
+    resp.raise_for_status()
+    return resp
+
 def obtener_sobresalientes_misut():
-    resp = requests.get(URL_MISUT, headers=HEADERS, timeout=20)
-    print("Estado Misut Meeple:", resp.status_code)
-    soup = BeautifulSoup(resp.text, "html.parser")
-    sobresalientes = set()
+    try:
+        resp = obtener_respuesta(URL_MISUT, headers=HEADERS, timeout=20)
+        print("Estado Misut Meeple:", resp.status_code)
+        soup = BeautifulSoup(resp.text, "html.parser")
+        sobresalientes = set()
 
-    for elem in soup.find_all(["tr", "li", "div", "article"]):
-        html_str = normalizar(str(elem))
-        if len(html_str) > 2500:
-            continue
-        if "sobresaliente" in html_str:
-            enlace = elem.find("a", href=re.compile(r"misutmeeple\.com/\d{4}/"))
-            if enlace:
-                titulo = enlace.get_text(strip=True)
-                titulo = re.sub(r"^reseña:\s*", "", titulo, flags=re.IGNORECASE).strip()
-                titulo_norm = normalizar(titulo)
-                if len(titulo_norm) > 2:
-                    sobresalientes.add(titulo_norm)
-
-    return sobresalientes
+        for elem in soup.find_all(["tr", "li", "div", "article"]):
+            html_str = normalizar(str(elem))
+            if len(html_str) > 2500:
+                continue
+            if "sobresaliente" in html_str:
+                enlace = elem.find("a", href=re.compile(r"misutmeeple\.com/\d{4}/"))
+                if enlace:
+                    titulo = enlace.get_text(strip=True)
+                    titulo = re.sub(r"^reseña:\s*", "", titulo, flags=re.IGNORECASE).strip()
+                    titulo_norm = normalizar(titulo)
+                    if len(titulo_norm) > 2:
+                        sobresalientes.add(titulo_norm)
+        return sobresalientes
+    except requests.RequestException as e:
+        print(f"Error obteniendo Misut Meeple: {e}")
+        return set()
 
 def obtener_top_solo_bgg():
     headers_bgg = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
         "Authorization": f"Bearer {BGG_TOKEN}"
     }
-    resp = requests.get(URL_BGG_GEEKLIST, headers=headers_bgg, timeout=25)
-    print("Estado BGG Geeklist:", resp.status_code)
-    top_solo = {}
+    try:
+        resp = obtener_respuesta(URL_BGG_GEEKLIST, headers=headers_bgg, timeout=25)
+        print("Estado BGG Geeklist:", resp.status_code)
+        top_solo = {}
+        root = ET.fromstring(resp.content)
+        items = root.findall("item")
+        total_items = len(items)
 
-    if resp.status_code != 200:
+        # La lista 387123 va ordenada en cuenta atrás (#300 -> #1)
+        for indice, item in enumerate(items):
+            nombre_juego = item.attrib.get("objectname", "")
+            if not nombre_juego:
+                continue
+
+            match_num = re.match(r"^#?(\d+)[\.\-\)\:]\s*(.+)$", nombre_juego.strip())
+            if match_num:
+                puesto = int(match_num.group(1))
+                nombre_limpio = match_num.group(2)
+            else:
+                puesto = total_items - indice
+                nombre_limpio = nombre_juego
+
+            titulo_norm = normalizar(nombre_limpio)
+            if len(titulo_norm) > 2 and titulo_norm not in top_solo:
+                top_solo[titulo_norm] = puesto
+
         return top_solo
-
-    root = ET.fromstring(resp.content)
-    items = root.findall("item")
-    total_items = len(items)
-
-    # La lista 387123 va ordenada en cuenta atrás (#300 -> #1)
-    for indice, item in enumerate(items):
-        nombre_juego = item.attrib.get("objectname", "")
-        if not nombre_juego:
-            continue
-
-        match_num = re.match(r"^#?(\d+)[\.\-\)\:]\s*(.+)$", nombre_juego.strip())
-        if match_num:
-            puesto = int(match_num.group(1))
-            nombre_limpio = match_num.group(2)
-        else:
-            puesto = total_items - indice
-            nombre_limpio = nombre_juego
-
-        titulo_norm = normalizar(nombre_limpio)
-        if len(titulo_norm) > 2 and titulo_norm not in top_solo:
-            top_solo[titulo_norm] = puesto
-
-    return top_solo
+    except (requests.RequestException, ET.ParseError) as e:
+        print(f"Error obteniendo BGG Geeklist: {e}")
+        return {}
 
 def es_idioma_extranjero(texto_completo):
     texto_norm = normalizar(texto_completo)
@@ -93,15 +106,13 @@ def es_idioma_extranjero(texto_completo):
 
 def obtener_titulo_original_tone(link_oferta, cache):
     if link_oferta in cache:
-        return cache[link_oferta]
+        if cache[link_oferta]:
+            return cache[link_oferta]
+        del cache[link_oferta]
 
     try:
         time.sleep(0.6)  # Pausa breve para no saturar t0n3 Chollos
-        resp = requests.get(link_oferta, headers=HEADERS, timeout=15)
-        if resp.status_code != 200:
-            cache[link_oferta] = ""
-            return ""
-
+        resp = obtener_respuesta(link_oferta, headers=HEADERS, timeout=15)
         soup = BeautifulSoup(resp.text, "html.parser")
         texto_pagina = soup.get_text("\n", strip=True)
 
@@ -109,12 +120,12 @@ def obtener_titulo_original_tone(link_oferta, cache):
         match = re.search(r"T[íi]tulo original\s*\n+\s*([^\n]+)", texto_pagina, re.IGNORECASE)
         if match:
             titulo_orig = normalizar(match.group(1))
-            cache[link_oferta] = titulo_orig
-            return titulo_orig
-    except Exception as e:
+            if titulo_orig:
+                cache[link_oferta] = titulo_orig
+                return titulo_orig
+    except requests.RequestException as e:
         print(f"Error leyendo ficha {link_oferta}: {e}")
 
-    cache[link_oferta] = ""
     return ""
 
 def coincide_titulo(juego_lista, titulo_oferta):
@@ -127,10 +138,14 @@ def coincide_titulo(juego_lista, titulo_oferta):
     )
 
 def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
-    resp = requests.get(URL_TONE, headers=HEADERS, timeout=20)
-    print("Estado t0n3 Chollos:", resp.status_code)
-    soup = BeautifulSoup(resp.text, "html.parser")
-    nuevas_alertas = []
+    try:
+        resp = obtener_respuesta(URL_TONE, headers=HEADERS, timeout=20)
+        print("Estado t0n3 Chollos:", resp.status_code)
+        soup = BeautifulSoup(resp.text, "html.parser")
+        nuevas_alertas = []
+    except requests.RequestException as e:
+        print(f"Error obteniendo t0n3 Chollos: {e}")
+        return []
 
     enlaces = soup.find_all("a", href=re.compile(r"/(oferta|juego)/"))
     print("Enlaces de ofertas detectados en página:", len(enlaces))
@@ -185,8 +200,20 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
     return nuevas_alertas
 
 def enviar_telegram(mensaje):
-    resp = requests.post(URL_TELEGRAM, data={"chat_id": TELEGRAM_CHAT_ID, "text": mensaje})
-    print("Respuesta Telegram:", resp.status_code, resp.text)
+    try:
+        resp = requests.post(
+            URL_TELEGRAM,
+            data={"chat_id": TELEGRAM_CHAT_ID, "text": mensaje},
+            timeout=20
+        )
+        resp.raise_for_status()
+        resultado = resp.json()
+        if not resultado.get("ok"):
+            raise RuntimeError(f"Telegram rechazó el mensaje: {resultado}")
+        print("Respuesta Telegram:", resp.status_code, resultado)
+    except (requests.RequestException, ValueError, RuntimeError) as e:
+        print(f"Error enviando a Telegram: {e}")
+        raise
 
 def main():
     if os.path.exists(ARCHIVO_HISTORIAL):
