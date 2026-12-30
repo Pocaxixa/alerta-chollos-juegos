@@ -18,6 +18,9 @@ jobs:
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v5
+        with:
+          ref: pruebas
+          fetch-depth: 0
 
       - name: Configurar Python
         uses: actions/setup-python@v6
@@ -39,6 +42,10 @@ jobs:
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add ofertas_enviadas.json cache_titulos_bgg.json
-          git commit -m "Actualizar historial y caché de títulos" || exit 0
-          git pull --rebase origin pruebas
+          if git diff --cached --quiet; then
+            echo "No hay cambios en el historial ni en la caché"
+            exit 0
+          fi
+          git commit -m "Actualizar historial y caché de títulos"
+          git fetch origin pruebas
           git push origin HEAD:pruebas
