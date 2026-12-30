@@ -181,6 +181,14 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
         resp_tone = obtener_respuesta(URL_TONE, headers=HEADERS, timeout=20)
         print("Estado t0n3 Chollos:", resp_tone.status_code)
         soup_tone = BeautifulSoup(resp_tone.text, "html.parser")
+        
+        # 🔍 DIAGNÓSTICO t0n3 Chollos
+        print("Título t0n3:", soup_tone.title.string if soup_tone.title else "Sin título")
+        todos_tone = soup_tone.find_all("a", href=True)
+        print("Total <a> en t0n3:", len(todos_tone))
+        for a in todos_tone[:5]:
+            print("Muestra URL t0n3:", a['href'], "| Texto:", a.get_text(strip=True))
+
         tone_list = extraer_ofertas_tone(soup_tone)
         print("Enlaces detectados en t0n3 Chollos:", len(tone_list))
         todas_ofertas.extend(tone_list)
@@ -192,52 +200,20 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
         resp_jdm = obtener_respuesta(URL_OFERTAS_JDM, headers=HEADERS, timeout=20)
         print("Estado OfertasJuegosDeMesa:", resp_jdm.status_code)
         soup_jdm = BeautifulSoup(resp_jdm.text, "html.parser")
+        
+        # 🔍 DIAGNÓSTICO OfertasJuegosDeMesa
+        print("Título JDM:", soup_jdm.title.string if soup_jdm.title else "Sin título")
+        todos_jdm = soup_jdm.find_all("a", href=True)
+        print("Total <a> en JDM:", len(todos_jdm))
+        for a in todos_jdm[:5]:
+            print("Muestra URL JDM:", a['href'], "| Texto:", a.get_text(strip=True))
+
         jdm_list = extraer_ofertas_jdm(soup_jdm)
         print("Enlaces detectados en OfertasJuegosDeMesa:", len(jdm_list))
         todas_ofertas.extend(jdm_list)
     except requests.RequestException as e:
         print(f"Error obteniendo OfertasJuegosDeMesa: {e}")
-
-    nuevas_alertas = []
-
-    for titulo_raw, link, texto_contenedor in todas_ofertas:
-        if link in enviados:
-            continue
-
-        # Descartamos ediciones en otros idiomas
-        if es_idioma_extranjero(texto_contenedor):
-            continue
-
-        titulo_norm = normalizar(titulo_raw)
-        titulo_limpio = re.sub(r"★.*$", "", titulo_norm).strip()
-
-        # Título original en inglés (ficha t0n3)
-        titulo_original = obtener_titulo_original_tone(link, cache)
-        candidatos = {titulo_limpio}
-        if titulo_original:
-            candidatos.add(titulo_original)
-
-        motivos = []
-
-        # Comprobamos Misut Meeple
-        for juego in misut_set:
-            if any(coincide_titulo(juego, cand) for cand in candidatos):
-                motivos.append("Sobresaliente Misut")
-                break
-
-        # Comprobamos BGG Top Solo Games
-        for juego, puesto in bgg_dict.items():
-            if any(coincide_titulo(juego, cand) for cand in candidatos):
-                motivos.append(f"Top Solo Games (#{puesto})")
-                break
-
-        if motivos:
-            motivo_texto = " + ".join(motivos)
-            nuevas_alertas.append((titulo_raw, titulo_original, link, motivo_texto))
-            enviados.add(link)
-
-    return nuevas_alertas
-
+        
 def enviar_telegram(mensaje):
     try:
         resp = requests.post(
