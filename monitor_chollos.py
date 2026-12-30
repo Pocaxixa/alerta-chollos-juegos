@@ -239,7 +239,7 @@ def main():
     for titulo, titulo_orig, link, motivo in alertas:
         linea_orig = f"🌐 Original: {titulo_orig.title()}\n" if titulo_orig and titulo_orig != normalizar(titulo) else ""
         mensaje = (
-            f"🎲 [PRUEBA] ¡Chollo en español!\n\n"
+            f"🎲 ¡Chollo en español!\n\n"
             f"📦 {titulo}\n"
             f"{linea_orig}"
             f"🏆 Entra por: {motivo}\n"
