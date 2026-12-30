@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: rastrear-pruebas
+  group: rastrear-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -19,7 +19,6 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v5
         with:
-          ref: pruebas
           fetch-depth: 0
 
       - name: Configurar Python
@@ -47,5 +46,4 @@ jobs:
             exit 0
           fi
           git commit -m "Actualizar historial y caché de títulos"
-          git fetch origin pruebas
-          git push origin HEAD:pruebas
+          git push
