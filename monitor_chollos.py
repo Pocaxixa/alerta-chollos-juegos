@@ -75,9 +75,8 @@ def obtener_top_solo_bgg():
         top_solo = {}
         root = ET.fromstring(resp.content)
         items = root.findall("item")
-        total_items = len(items)
 
-        # La lista 387123 va ordenada en cuenta atrás (#300 -> #1)
+        # La Geeklist ya está ordenada del puesto #1 al #300.
         for indice, item in enumerate(items):
             nombre_juego = item.attrib.get("objectname", "")
             if not nombre_juego:
@@ -88,7 +87,7 @@ def obtener_top_solo_bgg():
                 puesto = int(match_num.group(1))
                 nombre_limpio = match_num.group(2)
             else:
-                puesto = total_items - indice
+                puesto = indice + 1
                 nombre_limpio = nombre_juego
 
             titulo_norm = normalizar(nombre_limpio)
