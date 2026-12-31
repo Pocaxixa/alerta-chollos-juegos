@@ -1,4 +1,3 @@
-
 import json
 import os
 import re
@@ -22,9 +21,15 @@ BGG_TOKEN = obtener_variable_obligatoria("BGG_TOKEN")
 URL_BGG_GEEKLIST = "https://boardgamegeek.com/xmlapi/geeklist/387123"
 
 URL_MISUT = "https://misutmeeple.com/resenas-list/"
-URL_TONE = "https://t0n3chollos.es/categoria/juegos-de-mesa"
-URL_OFERTAS_JDM = "https://www.ofertasjuegosdemesa.com/rebajas/"
 URL_TELEGRAM = "https://api." + f"telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+
+# Lista unificada de canales de Telegram a rastrear
+CANALES_TELEGRAM = [
+    ("Mathom Ofertas", "https://t.me/s/Mathom_Ofertas"),
+    ("t0n3 Chollos", "https://t.me/s/t0n3_chollos"),
+    ("OfertasJuegosDeMesa", "https://t.me/s/ofertasjdemesa"),
+    ("Maldito Games", "https://t.me/s/malditogames"),
+]
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
@@ -113,7 +118,7 @@ def obtener_titulo_original_tone(link_oferta, cache):
         del cache[link_oferta]
 
     try:
-        time.sleep(0.6)  # Pausa breve para no saturar t0n3 Chollos
+        time.sleep(0.6)  # Pausa breve para no saturar
         resp = obtener_respuesta(link_oferta, headers=HEADERS, timeout=15)
         soup = BeautifulSoup(resp.text, "html.parser")
         texto_pagina = soup.get_text("\n", strip=True)
@@ -138,74 +143,64 @@ def coincide_titulo(juego_lista, titulo_oferta):
         or titulo_oferta.startswith(juego_lista + ":")
     )
 
-def extraer_ofertas_tone(soup):
+def extraer_ofertas_telegram(soup, url_canal):
     ofertas = []
-    enlaces = soup.find_all("a", href=re.compile(r"/(oferta|juego)/"))
-    for enlace_tag in enlaces:
-        link = enlace_tag["href"]
-        if not link.startswith("http"):
-            link = "https://t0n3chollos.es" + link
+    mensajes = soup.find_all("div", class_=re.compile(r"tgme_widget_message\b"))
 
-        titulo_raw = enlace_tag.get_text(strip=True)
-        if not titulo_raw or titulo_raw.lower() in ["ver ficha", "abrir oferta", "ir", "abrir ficha"]:
+    for msg in mensajes:
+        text_div = msg.find("div", class_=re.compile(r"tgme_widget_message_text"))
+        if not text_div:
             continue
 
-        contenedor = enlace_tag.find_parent(["article", "div", "li"])
-        texto_contenedor = contenedor.get_text(" ", strip=True) if contenedor else titulo_raw
+        texto_contenedor = text_div.get_text(" ", strip=True)
+        if not texto_contenedor or len(texto_contenedor) < 5:
+            continue
+
+        lineas = [l.strip() for l in text_div.get_text("\n", strip=True).split("\n") if l.strip()]
+        if not lineas:
+            continue
+
+        titulo_raw = lineas[0]
+        if len(titulo_raw) < 10 and len(lineas) > 1:
+            titulo_raw = f"{lineas[0]} {lineas[1]}"
+
+        # Priorizar enlace externo en el texto de la publicación
+        link = ""
+        enlaces_texto = text_div.find_all("a", href=True)
+        for a_tag in enlaces_texto:
+            href = a_tag["href"]
+            if href.startswith("http") and not href.startswith("https://t.me/s/") and "telegram.org" not in href:
+                link = href
+                break
+
+        # Si no hay enlace externo, tomar el permalink del post en Telegram
+        if not link:
+            date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
+            if date_anchor and date_anchor.get("href"):
+                link = date_anchor["href"]
+                if not link.startswith("http"):
+                    link = "https://t.me" + link
+
+        if not link:
+            continue
+
         ofertas.append((titulo_raw, link, texto_contenedor))
-    return ofertas
 
-def extraer_ofertas_jdm(soup):
-    ofertas = []
-    # Escaneamos los enlaces <a> en la página de rebajas de JDM
-    for enlace_tag in soup.find_all("a", href=True):
-        link = enlace_tag["href"]
-        if not link or link.startswith("#") or link.startswith("javascript:"):
-            continue
-
-        if not link.startswith("http"):
-            link = "https://www.ofertasjuegosdemesa.com" + link
-
-        # Descartamos menús, redes sociales y pies de página
-        if any(x in link for x in ["/tiendas/", "/contacto", "twitter.com", "x.com", "t.me", "facebook.com", "mailto:"]):
-            continue
-
-        titulo_raw = enlace_tag.get_text(strip=True)
-        if not titulo_raw or len(titulo_raw) < 3 or titulo_raw.lower() in [
-            "ver oferta", "comprar", "ir a la oferta", "ofertas juegos de mesa",
-            "síguenos", "telegram", "contacto", "actualizadohace 3 horas", "saltar al contenido principal"
-        ]:
-            continue
-
-        contenedor = enlace_tag.find_parent(["tr", "article", "div", "li"])
-        texto_contenedor = contenedor.get_text(" ", strip=True) if contenedor else titulo_raw
-        ofertas.append((titulo_raw, link, texto_contenedor))
     return ofertas
 
 def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
     todas_ofertas = []
 
-    # 1. Obtenemos ofertas de t0n3 Chollos
-    try:
-        resp_tone = obtener_respuesta(URL_TONE, headers=HEADERS, timeout=20)
-        print("Estado t0n3 Chollos:", resp_tone.status_code)
-        soup_tone = BeautifulSoup(resp_tone.text, "html.parser")
-        tone_list = extraer_ofertas_tone(soup_tone)
-        print("Enlaces detectados en t0n3 Chollos:", len(tone_list))
-        todas_ofertas.extend(tone_list)
-    except requests.RequestException as e:
-        print(f"Error obteniendo t0n3 Chollos: {e}")
-
-    # 2. Obtenemos ofertas de OfertasJuegosDeMesa
-    try:
-        resp_jdm = obtener_respuesta(URL_OFERTAS_JDM, headers=HEADERS, timeout=20)
-        print("Estado OfertasJuegosDeMesa:", resp_jdm.status_code)
-        soup_jdm = BeautifulSoup(resp_jdm.text, "html.parser")
-        jdm_list = extraer_ofertas_jdm(soup_jdm)
-        print("Enlaces detectados en OfertasJuegosDeMesa:", len(jdm_list))
-        todas_ofertas.extend(jdm_list)
-    except requests.RequestException as e:
-        print(f"Error obteniendo OfertasJuegosDeMesa: {e}")
+    for nombre_canal, url_canal in CANALES_TELEGRAM:
+        try:
+            resp = obtener_respuesta(url_canal, headers=HEADERS, timeout=20)
+            print(f"Estado {nombre_canal}: {resp.status_code}")
+            soup = BeautifulSoup(resp.text, "html.parser")
+            lista = extraer_ofertas_telegram(soup, url_canal)
+            print(f"Mensajes detectados en {nombre_canal}: {len(lista)}")
+            todas_ofertas.extend(lista)
+        except requests.RequestException as e:
+            print(f"Error obteniendo {nombre_canal}: {e}")
 
     nuevas_alertas = []
 
@@ -218,9 +213,11 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
             continue
 
         titulo_norm = normalizar(titulo_raw)
-        titulo_limpio = re.sub(r"★.*$", "", titulo_norm).strip()
+        titulo_limpio = re.sub(r"^[^\w\s]+", "", titulo_norm).strip()
+        titulo_limpio = re.sub(r"^\\[.*?\\]\s*", "", titulo_limpio).strip()
+        titulo_limpio = re.sub(r"★.*$", "", titulo_limpio).strip()
 
-        # Título original en inglés (ficha t0n3)
+        # Título original en inglés (ficha t0n3 si aplica)
         titulo_original = obtener_titulo_original_tone(link, cache)
         candidatos = {titulo_limpio}
         if titulo_original:
