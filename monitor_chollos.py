@@ -23,7 +23,6 @@ URL_BGG_GEEKLIST = "https://boardgamegeek.com/xmlapi/geeklist/387123"
 URL_MISUT = "https://misutmeeple.com/resenas-list/"
 URL_TELEGRAM = "https://api." + f"telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
 
-# Lista unificada de canales de Telegram a rastrear
 CANALES_TELEGRAM = [
     ("Mathom Ofertas", "https://t.me/s/Mathom_Ofertas"),
     ("t0n3 Chollos", "https://t.me/s/t0n3_chollos"),
@@ -152,39 +151,41 @@ def extraer_ofertas_telegram(soup, url_canal):
         if not text_div:
             continue
 
-        texto_contenedor = text_div.get_text(" ", strip=True)
-        if not texto_contenedor or len(texto_contenedor) < 5:
-            continue
-
-        lineas = [l.strip() for l in text_div.get_text("\n", strip=True).split("\n") if l.strip()]
-        if not lineas:
-            continue
-
-        titulo_raw = lineas[0]
-        if len(titulo_raw) < 10 and len(lineas) > 1:
-            titulo_raw = f"{lineas[0]} {lineas[1]}"
-
-        # Priorizar enlace externo en el texto de la publicación
-        link = ""
         enlaces_texto = text_div.find_all("a", href=True)
+        enlaces_encontrados = False
+
+        # 1. Recorremos TODOS los enlaces externos del mensaje (para recopilatorios de múltiples ofertas)
         for a_tag in enlaces_texto:
-            href = a_tag["href"]
-            if href.startswith("http") and not href.startswith("https://t.me/s/") and "telegram.org" not in href:
-                link = href
-                break
+            link = a_tag["href"]
+            if not link.startswith("http") or "t.me" in link or "telegram.org" in link:
+                continue
 
-        # Si no hay enlace externo, tomar el permalink del post en Telegram
-        if not link:
-            date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
-            if date_anchor and date_anchor.get("href"):
-                link = date_anchor["href"]
-                if not link.startswith("http"):
-                    link = "https://t.me" + link
+            enlaces_encontrados = True
+            titulo_raw = a_tag.get_text(strip=True)
 
-        if not link:
-            continue
+            if not titulo_raw or len(titulo_raw) < 3 or titulo_raw.lower() in ["ver oferta", "comprar", "ir", "link", "chollo"]:
+                parent = a_tag.find_parent(["li", "p", "div"])
+                if parent:
+                    titulo_raw = parent.get_text(" ", strip=True)
 
-        ofertas.append((titulo_raw, link, texto_contenedor))
+            if not titulo_raw or len(titulo_raw) < 3:
+                continue
+
+            texto_contenedor = text_div.get_text(" ", strip=True)
+            ofertas.append((titulo_raw, link, texto_contenedor))
+
+        # 2. Si el post no contiene enlaces externos, usamos el enlace permanente del post (ej. Maldito Games)
+        if not enlaces_encontrados:
+            lineas = [l.strip() for l in text_div.get_text("\n", strip=True).split("\n") if l.strip()]
+            if lineas:
+                titulo_raw = lineas[0]
+                date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
+                if date_anchor and date_anchor.get("href"):
+                    link = date_anchor["href"]
+                    if not link.startswith("http"):
+                        link = "https://t.me" + link
+                    texto_contenedor = text_div.get_text(" ", strip=True)
+                    ofertas.append((titulo_raw, link, texto_contenedor))
 
     return ofertas
 
@@ -197,7 +198,7 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
             print(f"Estado {nombre_canal}: {resp.status_code}")
             soup = BeautifulSoup(resp.text, "html.parser")
             lista = extraer_ofertas_telegram(soup, url_canal)
-            print(f"Mensajes detectados en {nombre_canal}: {len(lista)}")
+            print(f"Ofertas detectadas en {nombre_canal}: {len(lista)}")
             todas_ofertas.extend(lista)
         except requests.RequestException as e:
             print(f"Error obteniendo {nombre_canal}: {e}")
