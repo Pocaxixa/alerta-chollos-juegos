@@ -53,12 +53,11 @@ def obtener_sobresalientes_misut():
         soup = BeautifulSoup(resp.text, "html.parser")
         sobresalientes = set()
 
-        for elem in soup.find_all(["tr", "li", "div", "article"]):
-            html_str = normalizar(str(elem))
-            if len(html_str) > 2500:
-                continue
-            if "sobresaliente" in html_str:
-                enlace = elem.find("a", href=re.compile(r"misutmeeple\.com/\d{4}/"))
+        # Filtramos exclusivamente dentro de las filas de la tabla (tr)
+        for fila in soup.find_all("tr"):
+            texto_fila = normalizar(fila.get_text())
+            if "sobresaliente" in texto_fila:
+                enlace = fila.find("a", href=re.compile(r"misutmeeple\.com/\d{4}/"))
                 if enlace:
                     titulo = enlace.get_text(strip=True)
                     titulo = re.sub(r"^reseña:\s*", "", titulo, flags=re.IGNORECASE).strip()
@@ -139,27 +138,23 @@ def coincide_titulo(juego_lista, titulo_oferta):
     juego_norm = normalizar(juego_lista)
     oferta_norm = normalizar(titulo_oferta)
 
-    # 1. Coincidencia exacta (ej. "cronicas" == "cronicas")
+    # 1. Coincidencia exacta
     if juego_norm == oferta_norm:
         return True
 
-    # 2. Eliminamos coletillas de edición o tienda (ej. "cronicas (español)" -> "cronicas")
-    oferta_sin_coletillas = re.sub(r"\s*[\(\[\-\:\/].*$", "", oferta_norm).strip()
+    # 2. Coincidencia eliminando coletillas separadas por guion, paréntesis, dos puntos o barra
+    oferta_sin_coletillas = re.sub(r"\s*[\\(\[\-\:\/].*$", "", oferta_norm).strip()
     if juego_norm == oferta_sin_coletillas:
         return True
 
     return False
 
 def limpiar_titulo_linea(linea):
-    # Eliminar URLs
     linea = re.sub(r"https?://\S+", "", linea)
-    # Eliminar precios y porcentajes (ej. 79,95€, -35%, PVP 100€)
     linea = re.sub(r"\b\d+([.,]\d+)?\s*(€|eur|euros)\b", "", linea, flags=re.IGNORECASE)
     linea = re.sub(r"-\d+%", "", linea)
     linea = re.sub(r"\b(pvp|antes|ahora)\b.*$", "", linea, flags=re.IGNORECASE)
-    # Eliminar numeración inicial y viñetas (ej. "1.", "12)", "•", "🎲")
-    linea = re.sub(r"^[\s\d\.\-\)\:\•\*\>\🎲\🔥\📦\🛒]+", "", linea)
-    # Eliminar corchetes o paréntesis residuales vacíos
+    linea = re.sub(r"^[\s\d\.\-\\)\:\•\*\>\🎲\🔥\📦\🛒]+", "", linea)
     linea = re.sub(r"[\\(\\)\\[\\]]", " ", linea)
     return linea.strip()
 
@@ -190,7 +185,6 @@ def extraer_ofertas_telegram(soup, url_canal):
             enlaces_encontrados = True
             anchor_text = a_tag.get_text(strip=True)
 
-            # Buscar la línea concreta del mensaje donde está este enlace
             linea_asociada = ""
             for l in lineas_raw:
                 if (anchor_text and anchor_text in l and len(anchor_text) > 3) or link in l:
@@ -198,9 +192,8 @@ def extraer_ofertas_telegram(soup, url_canal):
                     break
 
             if not linea_asociada:
-                linea_asociada = anchor_text if anchor_text else lineas_raw[0]
+                linea_asociada = anchor_text if anchor_text else lineas_raw
 
-            # Determinar el nombre del juego
             es_anchor_generico = (
                 not anchor_text 
                 or len(anchor_text) < 3 
@@ -216,37 +209,67 @@ def extraer_ofertas_telegram(soup, url_canal):
                 titulo_raw = limpiar_titulo_linea(linea_asociada)
 
             if not titulo_raw or len(titulo_raw) < 3:
-                titulo_raw = limpiar_titulo_linea(lineas_raw[0])
+                titulo_raw = limpiar_titulo_linea(lineas_raw)
 
-            # El texto_contenedor evaluado por el filtro de idioma debe ser ÚNICAMENTE esta línea
             texto_contenedor = linea_asociada
             ofertas.append((titulo_raw, link, texto_contenedor))
 
-        # Si el post no contiene enlaces externos pero sí texto (ej. Maldito Games)
         if not enlaces_encontrados and lineas_raw:
             date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
             if date_anchor and date_anchor.get("href"):
                 link = date_anchor["href"]
                 if not link.startswith("http"):
                     link = "https://t.me" + link
-                titulo_raw = limpiar_titulo_linea(lineas_raw[0])
-                ofertas.append((titulo_raw, link, lineas_raw[0]))
+                titulo_raw = limpiar_titulo_linea(lineas_raw)
+                ofertas.append((titulo_raw, link, lineas_raw))
 
     return ofertas
 
 def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
     todas_ofertas = []
 
-    for nombre_canal, url_canal in CANALES_TELEGRAM:
-        try:
-            resp = obtener_respuesta(url_canal, headers=HEADERS, timeout=20)
-            print(f"Estado {nombre_canal}: {resp.status_code}")
-            soup = BeautifulSoup(resp.text, "html.parser")
-            lista = extraer_ofertas_telegram(soup, url_canal)
-            print(f"Ofertas detectadas en {nombre_canal}: {len(lista)}")
-            todas_ofertas.extend(lista)
-        except requests.RequestException as e:
-            print(f"Error obteniendo {nombre_canal}: {e}")
+    for nombre_canal, url_canal_base in CANALES_TELEGRAM:
+        url_actual = url_canal_base
+        ofertas_canal = []
+
+        # Recorremos 3 páginas por canal para asegurar ráfagas de publicaciones
+        for pagina in range(3):
+            try:
+                time.sleep(0.5)
+                resp = obtener_respuesta(url_actual, headers=HEADERS, timeout=20)
+                print(f"Estado {nombre_canal} (Pág {pagina+1}): {resp.status_code}")
+                soup = BeautifulSoup(resp.text, "html.parser")
+                lista = extraer_ofertas_telegram(soup, url_canal_base)
+                ofertas_canal.extend(lista)
+
+                # Obtenemos el ID mínimo para pedir la página anterior (?before=MIN_ID)
+                mensajes = soup.find_all("div", class_=re.compile(r"tgme_widget_message\b"))
+                msg_ids = []
+                for msg in mensajes:
+                    data_post = msg.get("data-post", "")
+                    if "/" in data_post:
+                        try:
+                            msg_ids.append(int(data_post.split("/")[-1]))
+                        except ValueError:
+                            pass
+                    else:
+                        date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
+                        if date_anchor and date_anchor.get("href"):
+                            m = re.search(r"/(\d+)$", date_anchor["href"])
+                            if m:
+                                msg_ids.append(int(m.group(1)))
+
+                if msg_ids:
+                    min_id = min(msg_ids)
+                    url_actual = f"{url_canal_base}?before={min_id}"
+                else:
+                    break
+            except requests.RequestException as e:
+                print(f"Error obteniendo {nombre_canal} pág {pagina+1}: {e}")
+                break
+
+        print(f"Total ofertas detectadas en {nombre_canal} (3 págs): {len(ofertas_canal)}")
+        todas_ofertas.extend(ofertas_canal)
 
     nuevas_alertas = []
 
@@ -254,7 +277,6 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
         if link in enviados:
             continue
 
-        # Descartar SOLO si ESTA LÍNEA ESPECÍFICA contiene indicación de idioma extranjero
         if es_idioma_extranjero(texto_contenedor):
             continue
 
