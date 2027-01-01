@@ -104,8 +104,8 @@ def obtener_top_solo_bgg():
         print(f"Error obteniendo BGG Geeklist: {e}")
         return {}
 
-def es_idioma_extranjero(texto_completo):
-    texto_norm = normalizar(texto_completo)
+def es_idioma_extranjero(texto):
+    texto_norm = normalizar(texto)
     return any(palabra in texto_norm for palabra in PALABRAS_IDIOMA_EXCLUIDAS)
 
 def obtener_titulo_original_tone(link_oferta, cache):
@@ -143,19 +143,24 @@ def coincide_titulo(juego_lista, titulo_oferta):
     patron = r"(?:^|[^\w])" + re.escape(juego_norm) + r"(?:[^\w]|$)"
     return bool(re.search(patron, oferta_norm))
 
+def limpiar_titulo_linea(linea):
+    # Eliminar URLs
+    linea = re.sub(r"https?://\S+", "", linea)
+    # Eliminar precios y porcentajes (ej. 79,95€, -35%, PVP 100€)
+    linea = re.sub(r"\b\d+([.,]\d+)?\s*(€|eur|euros)\b", "", linea, flags=re.IGNORECASE)
+    linea = re.sub(r"-\d+%", "", linea)
+    linea = re.sub(r"\b(pvp|antes|ahora)\b.*$", "", linea, flags=re.IGNORECASE)
+    # Eliminar numeración inicial y viñetas (ej. "1.", "12)", "•", "🎲")
+    linea = re.sub(r"^[\s\d\.\-\)\:\•\*\>\🎲\🔥\📦\🛒]+", "", linea)
+    # Eliminar corchetes o paréntesis residuales vacíos
+    linea = re.sub(r"[\\(\\)\\[\\]]", " ", linea)
+    return linea.strip()
+
 def extraer_ofertas_telegram(soup, url_canal):
     ofertas = []
     mensajes = soup.find_all("div", class_=re.compile(r"tgme_widget_message\b"))
 
     for msg in mensajes:
-        # 1. Extraemos título del encabezado reenviado (Forwarded from <Nombre>)
-        forward_elem = msg.find("a", class_=re.compile(r"tgme_widget_message_forwardfrom_author"))
-        if not forward_elem:
-            forward_elem = msg.find("div", class_=re.compile(r"tgme_widget_message_forwardfrom"))
-        forward_title = forward_elem.get_text(strip=True) if forward_elem else ""
-        forward_title = re.sub(r"^forwarded from\s*", "", forward_title, flags=re.IGNORECASE).strip()
-
-        # 2. Extraemos el texto del cuerpo del mensaje
         text_div = msg.find("div", class_=re.compile(r"tgme_widget_message_text"))
         if not text_div:
             continue
@@ -163,21 +168,14 @@ def extraer_ofertas_telegram(soup, url_canal):
         for br in text_div.find_all("br"):
             br.replace_with("\n")
 
-        lineas_texto = [l.strip() for l in text_div.get_text("\n").split("\n") if l.strip()]
-        if not lineas_texto:
+        lineas_raw = [l.strip() for l in text_div.get_text("\n").split("\n") if l.strip()]
+        if not lineas_raw:
             continue
 
-        # 3. Determinamos el título principal del post (Header reenvío o Primera línea del cuerpo)
-        titulo_principal = forward_title
-        ES_TITULO_GENERICO = lambda t: not t or len(t) < 3 or any(g in t.lower() for g in ["t0n3", "novedades", "recopilatorio", "chollos", "ofertas"])
-        
-        if ES_TITULO_GENERICO(titulo_principal):
-            titulo_principal = lineas_texto[0]
-
-        enlaces_texto = text_div.find_all("a", href=True)
+        enlaces = text_div.find_all("a", href=True)
         enlaces_encontrados = False
 
-        for a_tag in enlaces_texto:
+        for a_tag in enlaces:
             link = a_tag["href"]
             if not link.startswith("http") or "t.me" in link or "telegram.org" in link:
                 continue
@@ -185,7 +183,17 @@ def extraer_ofertas_telegram(soup, url_canal):
             enlaces_encontrados = True
             anchor_text = a_tag.get_text(strip=True)
 
-            # Si el enlace tiene un texto representativo lo usamos; si es genérico ("Ver oferta"), usamos el título principal
+            # Buscar la línea concreta del mensaje donde está este enlace
+            linea_asociada = ""
+            for l in lineas_raw:
+                if (anchor_text and anchor_text in l and len(anchor_text) > 3) or link in l:
+                    linea_asociada = l
+                    break
+
+            if not linea_asociada:
+                linea_asociada = anchor_text if anchor_text else lineas_raw[0]
+
+            # Determinar el nombre del juego
             es_anchor_generico = (
                 not anchor_text 
                 or len(anchor_text) < 3 
@@ -198,27 +206,24 @@ def extraer_ofertas_telegram(soup, url_canal):
             if not es_anchor_generico:
                 titulo_raw = anchor_text
             else:
-                titulo_raw = titulo_principal
+                titulo_raw = limpiar_titulo_linea(linea_asociada)
 
-            # Intentar afinar si la línea donde está el enlace especifica un juego concreto
-            for l in lineas_texto:
-                if anchor_text and anchor_text in l and len(l) > len(anchor_text) + 3:
-                    if not any(g in l.lower() for g in ["ver oferta", "comprar", "enlace", "link"]):
-                        titulo_raw = l
-                        break
+            if not titulo_raw or len(titulo_raw) < 3:
+                titulo_raw = limpiar_titulo_linea(lineas_raw[0])
 
-            texto_contenedor = f"{forward_title} {' '.join(lineas_texto)}"
+            # El texto_contenedor evaluado por el filtro de idioma debe ser ÚNICAMENTE esta línea
+            texto_contenedor = linea_asociada
             ofertas.append((titulo_raw, link, texto_contenedor))
 
-        # Si el post no tiene enlaces externos
-        if not enlaces_encontrados and lineas_texto:
+        # Si el post no contiene enlaces externos pero sí texto (ej. Maldito Games)
+        if not enlaces_encontrados and lineas_raw:
             date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
             if date_anchor and date_anchor.get("href"):
                 link = date_anchor["href"]
                 if not link.startswith("http"):
                     link = "https://t.me" + link
-                texto_contenedor = f"{forward_title} {' '.join(lineas_texto)}"
-                ofertas.append((titulo_principal, link, texto_contenedor))
+                titulo_raw = limpiar_titulo_linea(lineas_raw[0])
+                ofertas.append((titulo_raw, link, lineas_raw[0]))
 
     return ofertas
 
@@ -242,16 +247,12 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
         if link in enviados:
             continue
 
+        # Descartar SOLO si ESTA LÍNEA ESPECÍFICA contiene indicación de idioma extranjero
         if es_idioma_extranjero(texto_contenedor):
             continue
 
         titulo_norm = normalizar(titulo_raw)
-        
-        # Limpieza de emojis, números iniciales y corchetes
-        titulo_limpio = re.sub(r"^[^\w\s]+", "", titulo_norm).strip()
-        titulo_limpio = re.sub(r"^\\[.*?\\]\s*", "", titulo_limpio).strip()
-        titulo_limpio = re.sub(r"^#?\d+[\.\-\)\:]\s*", "", titulo_limpio).strip()
-        titulo_limpio = re.sub(r"★.*$", "", titulo_limpio).strip()
+        titulo_limpio = limpiar_titulo_linea(titulo_norm)
 
         titulo_original = obtener_titulo_original_tone(link, cache)
         candidatos = {titulo_limpio, titulo_norm}
