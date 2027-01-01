@@ -53,7 +53,6 @@ def obtener_sobresalientes_misut():
         soup = BeautifulSoup(resp.text, "html.parser")
         sobresalientes = set()
 
-        # Filtramos exclusivamente dentro de las filas de la tabla (tr)
         for fila in soup.find_all("tr"):
             texto_fila = normalizar(fila.get_text())
             if "sobresaliente" in texto_fila:
@@ -138,11 +137,9 @@ def coincide_titulo(juego_lista, titulo_oferta):
     juego_norm = normalizar(juego_lista)
     oferta_norm = normalizar(titulo_oferta)
 
-    # 1. Coincidencia exacta
     if juego_norm == oferta_norm:
         return True
 
-    # 2. Coincidencia eliminando coletillas separadas por guion, paréntesis, dos puntos o barra
     oferta_sin_coletillas = re.sub(r"\s*[\\(\[\-\:\/].*$", "", oferta_norm).strip()
     if juego_norm == oferta_sin_coletillas:
         return True
@@ -150,6 +147,8 @@ def coincide_titulo(juego_lista, titulo_oferta):
     return False
 
 def limpiar_titulo_linea(linea):
+    if isinstance(linea, list):
+        linea = " ".join(linea)
     linea = re.sub(r"https?://\S+", "", linea)
     linea = re.sub(r"\b\d+([.,]\d+)?\s*(€|eur|euros)\b", "", linea, flags=re.IGNORECASE)
     linea = re.sub(r"-\d+%", "", linea)
@@ -192,7 +191,7 @@ def extraer_ofertas_telegram(soup, url_canal):
                     break
 
             if not linea_asociada:
-                linea_asociada = anchor_text if anchor_text else lineas_raw
+                linea_asociada = anchor_text if anchor_text else " ".join(lineas_raw)
 
             es_anchor_generico = (
                 not anchor_text 
@@ -209,9 +208,9 @@ def extraer_ofertas_telegram(soup, url_canal):
                 titulo_raw = limpiar_titulo_linea(linea_asociada)
 
             if not titulo_raw or len(titulo_raw) < 3:
-                titulo_raw = limpiar_titulo_linea(lineas_raw)
+                titulo_raw = limpiar_titulo_linea(" ".join(lineas_raw))
 
-            texto_contenedor = linea_asociada
+            texto_contenedor = linea_asociada if isinstance(linea_asociada, str) else " ".join(linea_asociada)
             ofertas.append((titulo_raw, link, texto_contenedor))
 
         if not enlaces_encontrados and lineas_raw:
@@ -220,8 +219,9 @@ def extraer_ofertas_telegram(soup, url_canal):
                 link = date_anchor["href"]
                 if not link.startswith("http"):
                     link = "https://t.me" + link
-                titulo_raw = limpiar_titulo_linea(lineas_raw)
-                ofertas.append((titulo_raw, link, lineas_raw))
+                titulo_raw = limpiar_titulo_linea(" ".join(lineas_raw))
+                texto_contenedor = " ".join(lineas_raw)
+                ofertas.append((titulo_raw, link, texto_contenedor))
 
     return ofertas
 
@@ -232,7 +232,6 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
         url_actual = url_canal_base
         ofertas_canal = []
 
-        # Recorremos 3 páginas por canal para asegurar ráfagas de publicaciones
         for pagina in range(3):
             try:
                 time.sleep(0.5)
@@ -242,7 +241,6 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
                 lista = extraer_ofertas_telegram(soup, url_canal_base)
                 ofertas_canal.extend(lista)
 
-                # Obtenemos el ID mínimo para pedir la página anterior (?before=MIN_ID)
                 mensajes = soup.find_all("div", class_=re.compile(r"tgme_widget_message\b"))
                 msg_ids = []
                 for msg in mensajes:
@@ -290,13 +288,11 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
 
         motivos = []
 
-        # Comprobamos Misut Meeple
         for juego in misut_set:
             if any(coincide_titulo(juego, cand) for cand in candidatos):
                 motivos.append("Sobresaliente Misut")
                 break
 
-        # Comprobamos BGG Top Solo Games
         for juego, puesto in bgg_dict.items():
             if any(coincide_titulo(juego, cand) for cand in candidatos):
                 motivos.append(f"Top Solo Games (#{puesto})")
