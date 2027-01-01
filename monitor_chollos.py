@@ -138,10 +138,17 @@ def coincide_titulo(juego_lista, titulo_oferta):
         return False
     juego_norm = normalizar(juego_lista)
     oferta_norm = normalizar(titulo_oferta)
+
+    # 1. Coincidencia exacta (ej. "cronicas" == "cronicas")
     if juego_norm == oferta_norm:
         return True
-    patron = r"(?:^|[^\w])" + re.escape(juego_norm) + r"(?:[^\w]|$)"
-    return bool(re.search(patron, oferta_norm))
+
+    # 2. Eliminamos coletillas de edición o tienda (ej. "cronicas (español)" -> "cronicas")
+    oferta_sin_coletillas = re.sub(r"\s*[\(\[\-\:\/].*$", "", oferta_norm).strip()
+    if juego_norm == oferta_sin_coletillas:
+        return True
+
+    return False
 
 def limpiar_titulo_linea(linea):
     # Eliminar URLs
