@@ -117,7 +117,7 @@ def obtener_titulo_original_tone(link_oferta, cache):
         del cache[link_oferta]
 
     try:
-        time.sleep(0.6)  # Pausa breve para no saturar
+        time.sleep(0.6)
         resp = obtener_respuesta(link_oferta, headers=HEADERS, timeout=15)
         soup = BeautifulSoup(resp.text, "html.parser")
         texto_pagina = soup.get_text("\n", strip=True)
@@ -136,7 +136,7 @@ def obtener_titulo_original_tone(link_oferta, cache):
 def coincide_titulo(juego_lista, titulo_oferta):
     if not titulo_oferta or len(titulo_oferta) < 3:
         return False
-    patron = r"\b" + re.escape(juego_lista) + r"\b"
+    patron = r"(?:^|[^\w])" + re.escape(juego_lista) + r"(?:[^\w]|$)"
     return bool(re.search(patron, titulo_oferta))
 
 def extraer_ofertas_telegram(soup, url_canal):
@@ -148,41 +148,67 @@ def extraer_ofertas_telegram(soup, url_canal):
         if not text_div:
             continue
 
+        # Reemplazamos <br> por saltos de línea para aislar cada oferta
+        for br in text_div.find_all("br"):
+            br.replace_with("\n")
+
+        lineas_texto = [l.strip() for l in text_div.get_text("\n").split("\n") if l.strip()]
         enlaces_texto = text_div.find_all("a", href=True)
         enlaces_encontrados = False
 
-        # 1. Recorremos TODOS los enlaces externos del mensaje (para recopilatorios de múltiples ofertas)
         for a_tag in enlaces_texto:
             link = a_tag["href"]
             if not link.startswith("http") or "t.me" in link or "telegram.org" in link:
                 continue
 
             enlaces_encontrados = True
-            titulo_raw = a_tag.get_text(strip=True)
+            anchor_text = a_tag.get_text(strip=True)
 
-            if not titulo_raw or len(titulo_raw) < 3 or titulo_raw.lower() in ["ver oferta", "comprar", "ir", "link", "chollo"]:
-                parent = a_tag.find_parent(["li", "p", "div"])
-                if parent:
-                    titulo_raw = parent.get_text(" ", strip=True)
+            # Buscamos la línea específica del mensaje que contiene este enlace
+            linea_asociada = ""
+            for l in lineas_texto:
+                if anchor_text and anchor_text in l and len(anchor_text) > 3 and not anchor_text.startswith("http"):
+                    linea_asociada = l
+                    break
+                elif link in l:
+                    linea_asociada = l
+                    break
+
+            if not linea_asociada:
+                linea_asociada = anchor_text if anchor_text else (lineas_texto[0] if lineas_texto else "")
+
+            # Si el texto del enlace es genérico o una URL, usamos la línea completa del mensaje
+            titulo_raw = anchor_text
+            es_generico_o_url = (
+                not titulo_raw 
+                or len(titulo_raw) < 3 
+                or titulo_raw.lower() in ["ver oferta", "comprar", "ir", "link", "chollo", "ver ficha", "abrir oferta", "oferta", "ver"]
+                or titulo_raw.startswith("http")
+                or titulo_raw.startswith("www.")
+                or "t0n3" in titulo_raw
+                or "amzn." in titulo_raw
+            )
+
+            if es_generico_o_url:
+                titulo_raw = linea_asociada
 
             if not titulo_raw or len(titulo_raw) < 3:
                 continue
 
-            texto_contenedor = text_div.get_text(" ", strip=True)
+            # El texto para el filtro de idioma es EXCLUSIVAMENTE la línea de este juego
+            texto_contenedor = linea_asociada if linea_asociada else titulo_raw
             ofertas.append((titulo_raw, link, texto_contenedor))
 
-        # 2. Si el post no contiene enlaces externos, usamos el enlace permanente del post (ej. Maldito Games)
-        if not enlaces_encontrados:
-            lineas = [l.strip() for l in text_div.get_text("\n", strip=True).split("\n") if l.strip()]
-            if lineas:
-                titulo_raw = lineas[0]
-                date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
-                if date_anchor and date_anchor.get("href"):
-                    link = date_anchor["href"]
-                    if not link.startswith("http"):
-                        link = "https://t.me" + link
-                    texto_contenedor = text_div.get_text(" ", strip=True)
-                    ofertas.append((titulo_raw, link, texto_contenedor))
+        # Si el post no contiene enlaces externos (comunicado directo del canal)
+        if not enlaces_encontrados and lineas_texto:
+            titulo_raw = lineas_texto[0]
+            date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
+            if date_anchor and date_anchor.get("href"):
+                link = date_anchor["href"]
+                if not link.startswith("http"):
+                    link = "https://t.me" + link
+                texto_contenedor = " ".join(lineas_texto)
+                ofertas.append((titulo_raw, link, texto_contenedor))
 
     return ofertas
 
@@ -206,18 +232,18 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
         if link in enviados:
             continue
 
-        # Descartamos ediciones en otros idiomas
+        # Descartamos únicamente si ESTA LÍNEA ESPECÍFICA indica edición en otro idioma
         if es_idioma_extranjero(texto_contenedor):
             continue
 
         titulo_norm = normalizar(titulo_raw)
         
-        # Limpieza encadenada correcta sobre titulo_limpio
+        # Limpieza acumulativa sobre el título
         titulo_limpio = re.sub(r"^[^\w\s]+", "", titulo_norm).strip()
         titulo_limpio = re.sub(r"^\\[.*?\\]\s*", "", titulo_limpio).strip()
         titulo_limpio = re.sub(r"★.*$", "", titulo_limpio).strip()
 
-        # Título original en inglés (ficha t0n3 si aplica)
+        # Título original en inglés (si aplica ficha t0n3)
         titulo_original = obtener_titulo_original_tone(link, cache)
         candidatos = {titulo_limpio}
         if titulo_original:
