@@ -21,7 +21,8 @@ BGG_TOKEN = obtener_variable_obligatoria("BGG_TOKEN")
 URL_BGG_GEEKLIST = "https://boardgamegeek.com/xmlapi/geeklist/387123"
 
 URL_MISUT = "https://misutmeeple.com/resenas-list/"
-URL_TELEGRAM = "https://api." + f"telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+URL_TELEGRAM_MSG = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+URL_TELEGRAM_PHOTO = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendPhoto"
 
 CANALES_TELEGRAM = [
     ("Mathom Ofertas", "https://t.me/s/Mathom_Ofertas"),
@@ -93,6 +94,10 @@ def obtener_top_solo_bgg():
                 puesto = indice + 1
                 nombre_limpio = nombre_juego
 
+            # Restringido estrictamente al Top 100
+            if puesto > 100:
+                continue
+
             titulo_norm = normalizar(nombre_limpio)
             if len(titulo_norm) > 2 and titulo_norm not in top_solo:
                 top_solo[titulo_norm] = puesto
@@ -162,6 +167,14 @@ def extraer_ofertas_telegram(soup, url_canal):
     mensajes = soup.find_all("div", class_=re.compile(r"tgme_widget_message\b"))
 
     for msg in mensajes:
+        # Extraer imagen adjunta al mensaje de Telegram si existe
+        foto_url = ""
+        photo_elem = msg.find(class_=re.compile(r"tgme_widget_message_photo_wrap"))
+        if photo_elem and photo_elem.get("style"):
+            m_img = re.search(r"url\\(['\"]?(https?://[^'\"]+)['\"]?\\)", photo_elem["style"])
+            if m_img:
+                foto_url = m_img.group(1)
+
         text_div = msg.find("div", class_=re.compile(r"tgme_widget_message_text"))
         if not text_div:
             continue
@@ -211,7 +224,7 @@ def extraer_ofertas_telegram(soup, url_canal):
                 titulo_raw = limpiar_titulo_linea(" ".join(lineas_raw))
 
             texto_contenedor = linea_asociada if isinstance(linea_asociada, str) else " ".join(linea_asociada)
-            ofertas.append((titulo_raw, link, texto_contenedor))
+            ofertas.append((titulo_raw, link, texto_contenedor, foto_url))
 
         if not enlaces_encontrados and lineas_raw:
             date_anchor = msg.find("a", class_=re.compile(r"tgme_widget_message_date"))
@@ -221,7 +234,7 @@ def extraer_ofertas_telegram(soup, url_canal):
                     link = "https://t.me" + link
                 titulo_raw = limpiar_titulo_linea(" ".join(lineas_raw))
                 texto_contenedor = " ".join(lineas_raw)
-                ofertas.append((titulo_raw, link, texto_contenedor))
+                ofertas.append((titulo_raw, link, texto_contenedor, foto_url))
 
     return ofertas
 
@@ -271,7 +284,7 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
 
     nuevas_alertas = []
 
-    for titulo_raw, link, texto_contenedor in todas_ofertas:
+    for titulo_raw, link, texto_contenedor, foto_url in todas_ofertas:
         if link in enviados:
             continue
 
@@ -300,15 +313,25 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
 
         if motivos:
             motivo_texto = " + ".join(motivos)
-            nuevas_alertas.append((titulo_raw, titulo_original, link, motivo_texto))
+            nuevas_alertas.append((titulo_raw, titulo_original, link, motivo_texto, foto_url))
             enviados.add(link)
 
     return nuevas_alertas
 
-def enviar_telegram(mensaje):
+def enviar_telegram(mensaje, foto_url=""):
     try:
+        if foto_url:
+            resp = requests.post(
+                URL_TELEGRAM_PHOTO,
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": mensaje, "photo": foto_url},
+                timeout=20
+            )
+            if resp.status_code == 200 and resp.json().get("ok"):
+                print("Alerta enviada a Telegram con imagen correctamente.")
+                return
+
         resp = requests.post(
-            URL_TELEGRAM,
+            URL_TELEGRAM_MSG,
             data={"chat_id": TELEGRAM_CHAT_ID, "text": mensaje},
             timeout=20
         )
@@ -343,7 +366,7 @@ def main():
     alertas = revisar_ofertas(misut_set, bgg_dict, enviados, cache)
     print(f"Nuevas alertas encontradas: {len(alertas)}")
 
-    for titulo, titulo_orig, link, motivo in alertas:
+    for titulo, titulo_orig, link, motivo, foto_url in alertas:
         linea_orig = f"🌐 Original: {titulo_orig.title()}\n" if titulo_orig and titulo_orig != normalizar(titulo) else ""
         mensaje = (
             f"🎲 ¡Chollo en español!\n\n"
@@ -352,7 +375,7 @@ def main():
             f"🏆 Entra por: {motivo}\n"
             f"🔗 {link}"
         )
-        enviar_telegram(mensaje)
+        enviar_telegram(mensaje, foto_url=foto_url)
 
     with open(ARCHIVO_HISTORIAL, "w", encoding="utf-8") as f:
         json.dump(list(enviados), f, indent=2)
