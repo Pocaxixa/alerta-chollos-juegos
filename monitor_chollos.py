@@ -136,11 +136,8 @@ def obtener_titulo_original_tone(link_oferta, cache):
 def coincide_titulo(juego_lista, titulo_oferta):
     if not titulo_oferta or len(titulo_oferta) < 3:
         return False
-    return (
-        juego_lista == titulo_oferta
-        or titulo_oferta.startswith(juego_lista + " ")
-        or titulo_oferta.startswith(juego_lista + ":")
-    )
+    patron = r"\b" + re.escape(juego_lista) + r"\b"
+    return bool(re.search(patron, titulo_oferta))
 
 def extraer_ofertas_telegram(soup, url_canal):
     ofertas = []
@@ -214,6 +211,8 @@ def revisar_ofertas(misut_set, bgg_dict, enviados, cache):
             continue
 
         titulo_norm = normalizar(titulo_raw)
+        
+        # Limpieza encadenada correcta sobre titulo_limpio
         titulo_limpio = re.sub(r"^[^\w\s]+", "", titulo_norm).strip()
         titulo_limpio = re.sub(r"^\\[.*?\\]\s*", "", titulo_limpio).strip()
         titulo_limpio = re.sub(r"★.*$", "", titulo_limpio).strip()
